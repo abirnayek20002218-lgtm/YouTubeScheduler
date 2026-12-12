@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
     await db.add_log("YouTube Scheduler started (Unlimited Browser Automation Edition).")
 
     _folder_watcher_task = asyncio.create_task(_global_folder_watcher())
+    _pic_refresher_task = asyncio.create_task(_live_profile_pic_refresher())
 
     # Auto-resume previously running scheduler loops
     try:
@@ -78,6 +79,35 @@ async def lifespan(app: FastAPI):
         _folder_watcher_task.cancel()
         try:
             await _folder_watcher_task
+        except asyncio.CancelledError:
+            pass
+    if _pic_refresher_task:
+        _pic_refresher_task.cancel()
+        try:
+            await _pic_refresher_task
+        except asyncio.CancelledError:
+            pass
+
+
+async def _live_profile_pic_refresher():
+    """Periodically sync channel profile pictures from YouTube Studio so changes appear live."""
+    await asyncio.sleep(8)
+    first_run = True
+    while True:
+        try:
+            accounts = await db.get_accounts()
+            for acc in accounts:
+                # On first run, prioritize missing pics; afterwards refresh all every 10 min
+                if not first_run or not acc.get("profile_pic_url"):
+                    pic_url = await asyncio.to_thread(
+                        uploader.fetch_channel_profile_pic, acc.get("session_data", "")
+                    )
+                    if pic_url and pic_url != acc.get("profile_pic_url"):
+                        await db.update_account(acc["page_id"], {"profile_pic_url": pic_url})
+        except Exception:
+            pass
+        first_run = False
+        await asyncio.sleep(600)
         except asyncio.CancelledError:
             pass
 
