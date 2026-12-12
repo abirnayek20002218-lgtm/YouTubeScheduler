@@ -108,8 +108,6 @@ async def _live_profile_pic_refresher():
             pass
         first_run = False
         await asyncio.sleep(21600)
-        except asyncio.CancelledError:
-            pass
 
     try:
         accounts = await db.get_accounts()
