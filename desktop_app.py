@@ -123,15 +123,15 @@ def main():
 
 
 if __name__ == "__main__":
+    _log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    _log_path = os.path.join(_log_dir, "startup_error.log")
     if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stdout = open(_log_path, "w", encoding="utf-8", buffering=1)
     if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = sys.stdout
     try:
         main()
-    except Exception as _exc:
+    except BaseException:
         import traceback
-        log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-        with open(os.path.join(log_dir, "startup_error.log"), "w", encoding="utf-8") as _f:
-            traceback.print_exc(file=_f)
+        traceback.print_exc()
         raise
