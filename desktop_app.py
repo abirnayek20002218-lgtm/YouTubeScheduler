@@ -26,14 +26,21 @@ def is_port_in_use(port: int) -> bool:
 
 def run_fastapi():
     """Start the FastAPI backend server."""
-    print("Starting FastAPI server...")
-    uvicorn.run(
-        app,
-        host="127.0.0.1",
-        port=8000,
-        log_level="warning",
-        reload=False,
-    )
+    try:
+        print("Starting FastAPI server...")
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=8000,
+            log_level="warning",
+            log_config=None,
+            reload=False,
+        )
+    except Exception:
+        import traceback
+        log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(log_dir, "startup_error.log"), "w", encoding="utf-8") as _f:
+            traceback.print_exc(file=_f)
 
 
 def wait_for_server(port: int, timeout: int = 15):
@@ -116,4 +123,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    try:
+        main()
+    except Exception as _exc:
+        import traceback
+        log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(log_dir, "startup_error.log"), "w", encoding="utf-8") as _f:
+            traceback.print_exc(file=_f)
+        raise
