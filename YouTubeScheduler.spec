@@ -2,10 +2,10 @@
 
 a = Analysis(
     ['desktop_app.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=[],
     datas=[('static', 'static')],
-    hiddenimports=[],
+    hiddenimports=['main', 'database', 'config', 'scheduler', 'uploader', 'caption_gen', 'app_updater'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
