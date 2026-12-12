@@ -107,7 +107,7 @@ async def _live_profile_pic_refresher():
         except Exception:
             pass
         first_run = False
-        await asyncio.sleep(600)
+        await asyncio.sleep(21600)
         except asyncio.CancelledError:
             pass
 
