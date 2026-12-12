@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTubeScheduler — YouTube Video Upload Automation</title>
+  <meta name="description" content="Automatically monitor a folder and upload videos to YouTube as Unlisted or Public with full queue management." />
+  <link rel="shortcut icon" href="/static/favicon.ico" type="image/x-icon" />
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+
+<!-- ── Small Top Offline Pop-up ──────────────────────────── -->
+<div class="offline-top-popup" id="offlineBanner">
+  <span>📡</span>
+  <span>No Internet Connection — App Offline (Paused)</span>
+</div>
+
+<div class="app-shell">
+
+  <!-- ══════════════════════════════════════════
+       HEADER
+  ═══════════════════════════════════════════ -->
+  <header class="header">
+    <div class="logo-icon">
+      <img src="/static/logo.png" alt="logo" style="width: 100%; height: 100%; border-radius: inherit; object-fit: cover;" />
+    </div>
+    <div class="logo-text">
+      <h1>YouTubeScheduler</h1>
+      <p>YouTube Folder Monitor &amp; Upload Automation (Unlimited)</p>
+    </div>
+    <div class="header-right">
+      <button class="btn btn-outline btn-sm" id="globalReloadBtn" onclick="reloadCurrentPage()" title="Reload current view">
+        🔄 Reload
+      </button>
+      <div class="status-badge" id="schedulerBadge">
+        <span class="status-dot stopped" id="statusDot"></span>
+        <span id="statusText">Stopped</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ══════════════════════════════════════════
+       SIDEBAR NAV
+  ═══════════════════════════════════════════ -->
+  <nav class="sidebar">
+    <span class="nav-section-label">Main</span>
+    <button class="nav-btn active" id="nav-dashboard" onclick="showPage('dashboard')">
+      <span class="icon">📊</span> Dashboard
+    </button>
+    <button class="nav-btn" id="nav-queue" onclick="showPage('queue')">
+      <span class="icon">🎬</span> Video Queue
+    </button>
+
+    <span class="nav-section-label">Tools</span>
+    <button class="nav-btn" id="nav-logs" onclick="showPage('logs')">
+      <span class="icon">📋</span> Activity Logs
+    </button>
+    <button class="nav-btn" id="nav-settings" onclick="showPage('settings')">
+      <span class="icon">⚙️</span> Settings
+    </button>
+  </nav>
+
+  <!-- ══════════════════════════════════════════
+       MAIN CONTENT
+  ═══════════════════════════════════════════ -->
+  <main class="main-content">
+
+    <!-- ─────────────── DASHBOARD PAGE ─────────────── -->
+    <div class="page active" id="page-dashboard">
+
+      <h2 class="section-title">
+        <span>📊 Dashboard</span>
+        <button class="btn btn-outline btn-sm" id="btnBackAllChannels" onclick="backToAllChannels()" style="display: none; margin-left: 12px;">
+          ← All Channels
+        </button>
+        <select class="form-select" id="dashboardAccountSelector" onchange="onDashboardAccountChange()" style="font-size: 13px; padding: 6px 12px; max-width: 240px; margin-left: auto; z-index: 10;">
+          <option value="">All Channels (Cards)</option>
+        </select>
+      </h2>
+
+      <!-- Channel Cards Grid (Shown when no specific channel is selected) -->
+      <div id="dashboardChannelsOverview">
+        <div id="dashboardChannelsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; margin-bottom: 24px;">
+        </div>
+      </div>
+
+      <!-- Channel Detail View (Shown when clicking a channel card) -->
+      <div id="dashboardChannelDetail" style="display: none;">
+      <!-- Stats row -->
+      <div class="stats-grid">
+        <div class="card">
+          <div class="card-title">Pending</div>
+          <div class="card-value" id="statPending">—</div>
+          <div class="card-sub">Videos waiting to upload</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Uploaded</div>
+          <div class="card-value" id="statUploaded">—</div>
+          <div class="card-sub">Successfully uploaded</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Failed</div>
+          <div class="card-value" id="statFailed">—</div>
+          <div class="card-sub">Needs attention</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Next Upload</div>
+          <div class="countdown" id="statCountdown">—</div>
+          <div class="card-sub" id="statNextTime">Scheduler not running</div>
+        </div>
+      </div>
+
+      <!-- Scheduler Controls -->
+      <h2 class="section-title">🚀 Automation Control</h2>
+      <div class="scheduler-controls">
+        <button class="btn btn-primary" id="btnStart" onclick="schedulerAction('start')">
+          ▶️ Start Monitor &amp; Upload
+        </button>
+        <button class="btn btn-warning" id="btnPause" onclick="schedulerAction('pause')" disabled>
+          ⏸ Pause
+        </button>
+        <button class="btn btn-success" id="btnResume" onclick="schedulerAction('resume')" disabled>
+          ▶ Resume
+        </button>
+        <button class="btn btn-danger" id="btnStop" onclick="schedulerAction('stop')" disabled>
+          ⏹ Stop
+        </button>
+        <button class="btn btn-outline btn-sm" onclick="manualRefreshDashboard()" style="margin-left:auto; margin-right:8px">
+          🔄 Refresh
+        </button>
+        <button class="btn btn-outline btn-sm" onclick="rescanFolder()">
+          🔄 Rescan Folder
+        </button>
+      </div>
+
+      <!-- Info panel -->
+      <div class="info-panel">
+        <div class="info-item">
+          <label>Monitored Folder</label>
+          <span id="infoFolder">Not set</span>
+        </div>
+        <div class="info-item" style="display:flex;align-items:center;gap:12px">
+          <img id="infoProfilePic" src="" style="width:36px;height:36px;border-radius:50%;border:1.5px solid var(--border-glow);object-fit:cover;display:none" />
+          <div>
+            <label>YouTube Channel</label>
+            <span id="infoAccount">Not connected</span>
+          </div>
+        </div>
+        <div class="info-item">
+          <label>Upload Privacy</label>
+          <span id="infoPrivacy">🔒 Unlisted</span>
+        </div>
+        <div class="info-item">
+          <label>Delay Range</label>
+          <span id="infoDelay">0 – 1 minutes</span>
+        </div>
+        <div class="info-item">
+          <label>Last Uploaded</label>
+          <span id="infoLastUpload">—</span>
+        </div>
+        <div class="info-item">
+          <label>Scheduler Status</label>
+          <span id="infoStatus">Idle</span>
+        </div>
+        <div class="info-item">
+          <label>After Upload</label>
+          <span id="infoAction">Move to Uploaded folder</span>
+        </div>
+        <div class="info-item">
+          <label>Active Proxy</label>
+          <span id="infoProxy">None</span>
+        </div>
+      </div>
+
+      </div> <!-- end dashboardChannelDetail -->
+
+      <!-- Recent logs preview -->
+      <h2 class="section-title">🕐 Recent Activity</h2>
+      <div class="log-list" id="dashRecentLogs">
+        <div class="empty-state">
+          <div class="empty-icon">📭</div>
+          <h3>No activity yet</h3>
+          <p>Logs will appear here once the folder monitor or scheduler runs.</p>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- ─────────────── VIDEO QUEUE PAGE ─────────────── -->
+    <div class="page" id="page-queue">
+
+      <h2 class="section-title">
+        <span>🎬 Video Queue</span>
+        <select class="form-select" id="queueAccountSelector" onchange="onQueueAccountChange()" style="font-size: 13px; padding: 6px 12px; max-width: 240px; margin-left: auto; z-index: 10;">
+          <option value="">All Channels (Overview)</option>
+        </select>
+      </h2>
+
+      <!-- Folder selector -->
+      <div class="card" style="margin-bottom:24px">
+        <div class="card-title">📁 Monitored Video Folder</div>
+        <div style="margin-top:14px">
+          <div class="folder-picker">
+            <input type="text" class="form-input" id="folderInput"
+                   placeholder="e.g. D:\Videos\YouTubeQueue" />
+            <button class="btn btn-outline" onclick="browseFolder('folderInput')" type="button">🔍 Browse</button>
+            <button class="btn btn-primary" onclick="setFolder()">📂 Load &amp; Monitor Folder</button>
+          </div>
+          <p style="font-size:12px;color:var(--text-muted);margin-top:8px">
+            While the app is running, this folder is continuously monitored. Any new video dropped here is automatically queued and uploaded. Supported: MP4, MOV, AVI, MKV, M4V, WMV, FLV, WEBM
+          </p>
+        </div>
+      </div>
+
+      <!-- Queue filter tabs -->
+      <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" onclick="filterQueue('all')" id="filter-all">All</button>
+        <button class="btn btn-outline btn-sm" onclick="filterQueue('pending')" id="filter-pending">⏳ Pending</button>
+        <button class="btn btn-outline btn-sm" onclick="filterQueue('uploaded')" id="filter-uploaded">✅ Uploaded</button>
+        <button class="btn btn-outline btn-sm" onclick="filterQueue('failed')" id="filter-failed">❌ Failed</button>
+        <button class="btn btn-danger btn-sm" onclick="clearQueue()" style="margin-left:auto">🧹 Clear Queue</button>
+        <button class="btn btn-outline btn-sm" onclick="loadQueue()" style="margin-left:8px">🔄 Refresh</button>
+      </div>
+
+      <!-- Table -->
+      <div class="queue-table-wrap">
+        <table class="queue-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Filename</th>
+              <th>Status</th>
+              <th>Retries</th>
+              <th>Uploaded At</th>
+              <th>Title / Description Preview</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="queueTableBody">
+            <tr>
+              <td colspan="7">
+                <div class="empty-state">
+                  <div class="empty-icon">🎞️</div>
+                  <h3>No videos in queue</h3>
+                  <p>Select a monitored folder above to load your videos.</p>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+
+    <!-- ─────────────── LOGS PAGE ─────────────── -->
+    <div class="page" id="page-logs">
+
+      <h2 class="section-title">📋 Activity Logs</h2>
+
+      <div style="display:flex;justify-content:flex-end;margin-bottom:16px;gap:10px">
+        <button class="btn btn-outline btn-sm" onclick="loadLogs()">🔄 Refresh</button>
+        <button class="btn btn-danger btn-sm" onclick="clearLogs()">🗑️ Clear All</button>
+      </div>
+
+      <div class="log-list" id="logList">
+        <div class="empty-state">
+          <div class="empty-icon">📭</div>
+          <h3>No logs yet</h3>
+          <p>Activity logs will appear here.</p>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- ─────────────── SETTINGS PAGE ─────────────── -->
+    <div class="page" id="page-settings">
+
+      <h2 class="section-title">
+        <span>⚙️ Settings</span>
+        <button class="btn btn-outline btn-sm" id="btnBackSettings" onclick="backToSettingsOverview()" style="display: none; margin-left: 12px;">
+          ← Back to Settings
+        </button>
+      </h2>
+
+      <div id="settingsMainOverview">
+      <!-- Connected Channels Section -->
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-title" style="margin-bottom: 16px;">📺 Connected YouTube Channels</div>
+
+        <div id="accountsListContainer" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-bottom: 20px;">
+        </div>
+
+        <div style="border-top: 1px solid var(--border); padding-top: 20px; margin-bottom: 20px;">
+          <h4 style="margin-bottom: 12px; font-size: 14px; color: var(--text-primary);">🍪 Import Session from Chrome / Firefox (No Re-Login)</h4>
+          <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.4;">
+            Already logged into YouTube in Chrome or Firefox? Import your session directly! (For Chrome, close Chrome once during import; Firefox works even while open.)
+          </p>
+          <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+            <div class="form-group" style="margin-bottom: 0; min-width: 220px; flex: 1;">
+              <label class="form-label" for="importBrowserProfileSelect">Select Browser Profile</label>
+              <select class="form-select" id="importBrowserProfileSelect">
+                <option value="">Loading profiles...</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom: 0; min-width: 180px; flex: 1;">
+              <label class="form-label" for="importChannelLabel">Channel Label (Optional)</label>
+              <input type="text" class="form-input" id="importChannelLabel" placeholder="e.g. Main Channel" />
+            </div>
+            <button class="btn btn-primary" id="btnImportProfile" onclick="importBrowserProfile()" style="padding: 10px 20px;">📥 Import Profile</button>
+          </div>
+        </div>
+
+        <div style="border-top: 1px dashed var(--border); padding-top: 20px;">
+          <h4 style="margin-bottom: 12px; font-size: 14px; color: var(--text-primary);">🌐 Or Connect via Browser Login (No API / Unlimited Uploads)</h4>
+          <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.4;">
+            Click below to open Chrome and log into your YouTube Studio account once. Your session is saved locally in an isolated browser profile—no Google Cloud API keys and no 6-video/day API limit. You can connect 10+ channels!
+          </p>
+          <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+            <div class="form-group" style="margin-bottom: 0; min-width: 240px; flex: 1;">
+              <label class="form-label" for="newChannelLabel">Channel Label (Optional)</label>
+              <input type="text" class="form-input" id="newChannelLabel" placeholder="e.g. Gaming Channel 1" />
+            </div>
+            <button class="btn btn-primary" id="btnConnectBrowser" onclick="connectYouTubeBrowser()" style="padding: 10px 22px; background: linear-gradient(135deg, #ff0000, #c4302b); border: none; box-shadow: 0 4px 10px rgba(255,0,0,0.3); font-weight: 600;">
+              📺 Connect YouTube Channel (Browser Login)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Browser Automation Settings Card -->
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-title" style="margin-bottom: 16px;">🖥️ Browser Automation Mode</div>
+        <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
+          <div class="form-group" style="margin-bottom: 0; min-width: 260px; flex: 1;">
+            <label class="form-label" for="headlessModeSelect">Upload Browser Visibility</label>
+            <select class="form-select" id="headlessModeSelect">
+              <option value="true">🔇 Background Mode (Headless — Hidden)</option>
+              <option value="false">👁️ Visible Chrome Window (Watch Upload)</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="saveGlobalBrowserSettings()" style="padding: 10px 22px; margin-top: 20px;">💾 Save Browser Mode</button>
+        </div>
+      </div>
+
+      <!-- App Updates Card -->
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-title" style="margin-bottom: 12px;">🔄 Software Updates (GitHub)</div>
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <span style="font-size: 13px; color: var(--text-secondary);">Current Version: <strong id="appCurrentVersion">v1.0.0</strong></span>
+            <span id="appUpdateStatus" style="font-size: 12px; color: var(--text-muted); margin-left: 12px;"></span>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="checkAppUpdates(true)">🔍 Check for Updates</button>
+        </div>
+      </div>
+
+      </div> <!-- end settingsMainOverview -->
+
+      <!-- Channel-specific settings sub-page -->
+      <div id="accountConfigContainer" style="display: none;">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px;">
+          <img id="activeProfilePic" src="" style="width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--border-glow); object-fit: cover;" />
+          <h3 style="margin: 0; color: var(--text-primary);" id="activeAccountTitle">Configure Settings for Channel</h3>
+        </div>
+
+        <div class="settings-grid">
+          <!-- Folder & Privacy Settings -->
+          <div class="card">
+            <div class="card-title">📁 Monitored Folder &amp; Upload Privacy</div>
+            <div style="margin-top: 16px;">
+              <div class="form-group">
+                <label class="form-label" for="videoFolderInput">Monitored Video Folder</label>
+                <div class="folder-picker">
+                  <input type="text" class="form-input" id="videoFolderInput" placeholder="D:/Videos/YouTubeQueue" />
+                  <button class="btn btn-outline btn-sm" onclick="browseFolder('videoFolderInput')" type="button">🔍 Browse</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="uploadedFolderInput">Uploaded Folder Path</label>
+                <div class="folder-picker">
+                  <input type="text" class="form-input" id="uploadedFolderInput" placeholder="Leave blank to auto-create 'Uploaded' subfolder" />
+                  <button class="btn btn-outline btn-sm" onclick="browseFolder('uploadedFolderInput')" type="button">🔍 Browse</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="privacyStatusSelect">YouTube Upload Privacy</label>
+                <select class="form-select" id="privacyStatusSelect">
+                  <option value="unlisted">🔒 Unlisted (Upload unlisted — publish anytime)</option>
+                  <option value="public">🌐 Public (Direct publish immediately)</option>
+                  <option value="private">🔐 Private (Only visible to you)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="afterUploadSelect">After Successful Upload</label>
+                <select class="form-select" id="afterUploadSelect">
+                  <option value="move">📦 Move to Uploaded folder</option>
+                  <option value="delete">🗑️ Delete video file</option>
+                </select>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="saveFolderSettings()">💾 Save Folder &amp; Privacy</button>
+            </div>
+          </div>
+
+          <!-- Title, Description & Hashtags Settings -->
+          <div class="card">
+            <div class="card-title">🏷️ Title, Description &amp; Hashtags</div>
+            <div style="margin-top: 16px;">
+              <div class="form-group">
+                <label class="form-label" for="hashtagModeSelect">Content Mode</label>
+                <select class="form-select" id="hashtagModeSelect" onchange="toggleHashtagMode()">
+                  <option value="auto">🤖 Automatic (Auto Title, Description &amp; Hashtags)</option>
+                  <option value="fixed">✍️ Manual (Custom Title, Description &amp; Hashtags)</option>
+                </select>
+              </div>
+              <div id="fixedHashtagsGroup">
+                <div class="form-group">
+                  <label class="form-label" for="customTitleInput">Custom Title (Optional — use {filename} for auto name)</label>
+                  <input type="text" class="form-input" id="customTitleInput" placeholder="Leave blank for auto filename title, or e.g. {filename} | Full Video" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="customDescInput">Custom Description (Optional)</label>
+                  <textarea class="form-textarea" id="customDescInput" placeholder="Write your video description here..." style="min-height: 75px;"></textarea>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="hashtagsInput">Manual Hashtags / Tags</label>
+                  <textarea class="form-textarea" id="hashtagsInput" placeholder="#shorts #youtube #viral" style="min-height: 70px;"></textarea>
+                </div>
+              </div>
+              <div class="form-group" id="autoHashtagsGroup" style="display: none; margin-bottom: 16px;">
+                <p style="font-size: 11px; color: var(--text-muted); line-height: 1.4; background: rgba(255,255,255,0.03); border: 1px dashed var(--border); padding: 10px; border-radius: 6px;">
+                  🤖 <strong>Automatic Mode</strong> automatically generates a clean Title, engaging Description, and trending YouTube Hashtags from each video's filename.
+                </p>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="saveAccountHashtags()">💾 Save Title &amp; Tags</button>
+            </div>
+          </div>
+
+          <!-- Scheduler Settings -->
+          <div class="card">
+            <div class="card-title">⏱ Time Scheduler Mode</div>
+            <div style="margin-top: 16px;">
+              <div class="form-group">
+                <label class="form-label" for="schedulerModeSelect">Scheduler Mode</label>
+                <select class="form-select" id="schedulerModeSelect" onchange="toggleSchedulerMode()">
+                  <option value="interval">⏱️ Manual (Time Interval — e.g. 60–120 min)</option>
+                  <option value="smart">🤖 Automatic (24h Daily Max Limit — Peak Times)</option>
+                </select>
+              </div>
+
+              <div id="intervalModeGroup">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="minDelayInput">Min Delay (minutes)</label>
+                    <input type="number" class="form-input" id="minDelayInput" min="0" max="1440" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="maxDelayInput">Max Delay (minutes)</label>
+                    <input type="number" class="form-input" id="maxDelayInput" min="0" max="1440" />
+                  </div>
+                </div>
+                <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 16px;">
+                  Set both to <strong>0</strong> for immediate upload as soon as a video appears in the monitored folder.
+                </p>
+              </div>
+
+              <div id="smartModeGroup" style="display: none;">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="dailyTargetInput">Daily Video Target (24h)</label>
+                    <input type="number" class="form-input" id="dailyTargetInput" min="1" max="500" placeholder="e.g. 10" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="maxPerSlotInput">Max Videos per Slot</label>
+                    <input type="number" class="form-input" id="maxPerSlotInput" min="1" max="50" placeholder="e.g. 2" />
+                  </div>
+                </div>
+                <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 16px;">
+                  Distributes uploads during peak traffic slots (8-10 AM, 12-2 PM, 6-10 PM).
+                </p>
+              </div>
+
+              <button class="btn btn-primary btn-sm" onclick="saveTimingConfig()">💾 Save Timing &amp; Mode</button>
+            </div>
+          </div>
+
+          <!-- Proxy Settings -->
+          <div class="card">
+            <div class="card-title">🌐 Proxy Settings</div>
+            <div style="margin-top: 16px;">
+              <p style="font-size: 11px; color: var(--text-muted); line-height: 1.4; margin-bottom: 12px;">
+                Optional: create a <code>proxies.txt</code> file in the app directory (one proxy per line).
+              </p>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 8px;">
+                <div>
+                  <span style="font-size: 12px; color: var(--text-muted);">Loaded:</span>
+                  <strong id="settingsProxyCount" style="color: var(--text-primary);">0</strong>
+                </div>
+                <div>
+                  <span style="font-size: 12px; color: var(--text-muted);">Active:</span>
+                  <code id="settingsActiveProxy" style="color: var(--border-glow); font-size: 11px; word-break: break-all;">None</code>
+                </div>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="reloadProxies()">🔄 Reload proxies.txt</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </main>
+</div>
+
+<!-- ── Empty / Failed Queue Pop-up Modal ─────────────────── -->
+<div class="empty-modal-overlay" id="emptyQueueModal">
+  <div class="empty-modal-box">
+    <div style="font-size: 42px; margin-bottom: 10px;" id="emptyQueueModalIcon">🚨</div>
+    <h3 id="emptyQueueModalTitle">Boss, you have no video yet now</h3>
+    <p id="emptyQueueModalMsg">Your channel folder has no pending videos left to upload.</p>
+    <button class="btn btn-primary" onclick="closeEmptyVideoPopup()" style="width: 100%; justify-content: center;">OK, Got it</button>
+  </div>
+</div>
+
+<!-- ── Already Connected Pop-up Modal ─────────────────────── -->
+<div class="empty-modal-overlay" id="alreadyConnectedModal">
+  <div class="empty-modal-box">
+    <div style="font-size: 42px; margin-bottom: 10px;">⚠️</div>
+    <h3>Channel Already Connected</h3>
+    <p id="alreadyConnectedMsg">This channel already connected. Please try another channel.</p>
+    <button class="btn btn-primary" onclick="closeAlreadyConnectedPopup()" style="width: 100%; justify-content: center;">OK</button>
+  </div>
+</div>
+
+<!-- ── Update Available Pop-up Modal ──────────────────────── -->
+<div class="empty-modal-overlay" id="updateModal">
+  <div class="empty-modal-box" style="border-color: var(--yt-1);">
+    <div style="font-size: 42px; margin-bottom: 10px;">🚀</div>
+    <h3 id="updateModalTitle" style="color: #fff;">New Update Available!</h3>
+    <p id="updateModalMsg">A new version of YouTubeScheduler is ready to install.</p>
+    <div style="display: flex; gap: 10px;">
+      <button class="btn btn-primary" id="btnApplyUpdate" onclick="applyAppUpdate()" style="flex: 1; justify-content: center;">⬇️ Update &amp; Restart</button>
+      <button class="btn btn-outline" onclick="closeUpdateModal()" style="flex: 1; justify-content: center;">Later</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Toast container ─────────────────────────────────────── -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
