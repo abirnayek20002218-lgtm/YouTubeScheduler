@@ -765,12 +765,18 @@ def fetch_channel_profile_pic(profile_dir: str, page_id: str = "") -> str:
     if page_id and page_id.startswith("UC"):
         try:
             import urllib.request
+            import ssl
             import re
+            try:
+                import certifi
+                ctx = ssl.create_default_context(cafile=certifi.where())
+            except Exception:
+                ctx = ssl._create_unverified_context()
             req = urllib.request.Request(
                 f"https://www.youtube.com/channel/{page_id}",
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
             )
-            html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+            html = urllib.request.urlopen(req, timeout=10, context=ctx).read().decode("utf-8", "ignore")
             m = re.search(r'<meta\s+property="og:image"\s+content="([^"]+)"', html)
             if m and m.group(1).startswith("http"):
                 return m.group(1)
