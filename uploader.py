@@ -760,8 +760,23 @@ async def update_video_privacy(page_id: str, youtube_video_id: str, new_privacy:
         return False, str(e)
 
 
-def fetch_channel_profile_pic(profile_dir: str) -> str:
-    """Open the saved browser profile headlessly and extract the YouTube Studio channel avatar URL."""
+def fetch_channel_profile_pic(profile_dir: str, page_id: str = "") -> str:
+    """Fetch the YouTube channel avatar lightly from its public channel page, falling back to Studio."""
+    if page_id and page_id.startswith("UC"):
+        try:
+            import urllib.request
+            import re
+            req = urllib.request.Request(
+                f"https://www.youtube.com/channel/{page_id}",
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            )
+            html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+            m = re.search(r'<meta\s+property="og:image"\s+content="([^"]+)"', html)
+            if m and m.group(1).startswith("http"):
+                return m.group(1)
+        except Exception:
+            pass
+
     if not profile_dir or not os.path.isdir(profile_dir):
         return ""
     profile_pic = ""

@@ -100,7 +100,7 @@ async def _live_profile_pic_refresher():
                 # On first run, prioritize missing pics; afterwards refresh all every 10 min
                 if not first_run or not acc.get("profile_pic_url"):
                     pic_url = await asyncio.to_thread(
-                        uploader.fetch_channel_profile_pic, acc.get("session_data", "")
+                        uploader.fetch_channel_profile_pic, acc.get("session_data", ""), acc.get("page_id", "")
                     )
                     if pic_url and pic_url != acc.get("profile_pic_url"):
                         await db.update_account(acc["page_id"], {"profile_pic_url": pic_url})
@@ -308,7 +308,7 @@ async def api_refresh_account_profile_pic(page_id: str):
     acc = await db.get_account(page_id)
     if not acc:
         raise HTTPException(404, "Channel not found.")
-    pic_url = await asyncio.to_thread(uploader.fetch_channel_profile_pic, acc.get("session_data", ""))
+    pic_url = await asyncio.to_thread(uploader.fetch_channel_profile_pic, acc.get("session_data", ""), page_id)
     if not pic_url:
         raise HTTPException(400, "Could not fetch profile picture from YouTube Studio.")
     await db.update_account(page_id, {"profile_pic_url": pic_url})
