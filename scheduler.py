@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import database as db
 from uploader import upload_media, is_internet_available
-from caption_gen import generate_caption, get_proxy_geo_data
+from caption_gen import generate_caption, get_proxy_geo_data, extract_video_metadata
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv", ".flv", ".webm"}
 
@@ -68,10 +68,15 @@ async def scan_account_folder(page_id: str) -> tuple[int, int]:
         except Exception:
             continue
 
+        emb_meta = await asyncio.to_thread(extract_video_metadata, entry.path)
         caption = await asyncio.to_thread(generate_caption, entry.name, hashtags, auto_hashtags, entry.path)
         row_id = await db.add_media(entry.name, entry.path, page_id, caption)
         if row_id:
             added += 1
+            if emb_meta.get("title"):
+                await db.add_log(
+                    f"[@{account['page_name']}] Detected embedded SEO metadata for {entry.name}: {emb_meta['title'][:70]}"
+                )
         else:
             skipped += 1
 

@@ -162,14 +162,151 @@ def fetch_google_trends_hashtags(country_code: str, proxy: str | None) -> list[s
     return []
 
 
+_JUNK_META_PATTERNS = (
+    r"^packed by bilibili",
+    r"^lavf\d+",
+    r"^lavc\d+",
+    r"^handbrake",
+    r"^isomedia file",
+    r"^x264",
+    r"^x265",
+    r"^capcut",
+    r"^ffmpeg",
+    r"^google$",
+)
+
+
+def _is_junk_metadata(val: str) -> bool:
+    s = (val or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    return any(re.search(pat, low) for pat in _JUNK_META_PATTERNS)
+
+
+def _clean_meta_value(val: str) -> str:
+    s = (val or "").strip()
+    return "" if _is_junk_metadata(s) else s
+
+
+def _parse_mp4_ilst_pure_python(filepath: str) -> dict:
+    """
+    Zero-dependency MP4/MOV QuickTime `moov/udta/meta/ilst` UTF-8 metadata reader.
+    Ensures embedded FFmpeg `-metadata title=... -metadata description=...` works
+    100% reliably inside PyInstaller `--onefile` even without external libraries.
+    """
+    import struct
+
+    out = {"title": "", "description": "", "comment": "", "tags": ""}
+
+    def _walk_boxes(buf: bytes, start: int = 0, end: int | None = None):
+        if end is None:
+            end = len(buf)
+        pos = start
+        while pos + 8 <= end:
+            size, btype = struct.unpack(">I4s", buf[pos : pos + 8])
+            hdr = 8
+            if size == 1:
+                if pos + 16 > end:
+                    break
+                size = struct.unpack(">Q", buf[pos + 8 : pos + 16])[0]
+                hdr = 16
+            elif size == 0:
+                size = end - pos
+            if size < hdr or pos + size > end:
+                break
+            yield btype, buf[pos + hdr : pos + size]
+            pos += size
+
+    def _extract_data_text(atom_payload: bytes) -> str:
+        for btype, data in _walk_boxes(atom_payload):
+            if btype == b"data" and len(data) > 8:
+                dtype = struct.unpack(">I", data[:4])[0]
+                if dtype in (1, 2):  # UTF-8 or UTF-16 text
+                    enc = "utf-8" if dtype == 1 else "utf-16-be"
+                    return data[8:].decode(enc, errors="ignore").strip("\x00").strip()
+        return ""
+
+    try:
+        fsize = os.path.getsize(filepath)
+        with open(filepath, "rb") as f:
+            pos = 0
+            moov_bytes = b""
+            while pos + 8 <= fsize:
+                f.seek(pos)
+                hdr_bytes = f.read(16)
+                if len(hdr_bytes) < 8:
+                    break
+                size, btype = struct.unpack(">I4s", hdr_bytes[:8])
+                hdr = 8
+                if size == 1 and len(hdr_bytes) >= 16:
+                    size = struct.unpack(">Q", hdr_bytes[8:16])[0]
+                    hdr = 16
+                elif size == 0:
+                    size = fsize - pos
+                if size < hdr:
+                    break
+                if btype == b"moov" and size <= 32 * 1024 * 1024:
+                    f.seek(pos + hdr)
+                    moov_bytes = f.read(size - hdr)
+                    break
+                pos += size
+
+        if not moov_bytes:
+            return out
+
+        for b1, p1 in _walk_boxes(moov_bytes):
+            if b1 == b"udta":
+                for b2, p2 in _walk_boxes(p1):
+                    if b2 == b"meta" and len(p2) > 4:
+                        for b3, p3 in _walk_boxes(p2, 4):
+                            if b3 == b"ilst":
+                                for item_type, item_payload in _walk_boxes(p3):
+                                    txt = _extract_data_text(item_payload)
+                                    if not txt:
+                                        continue
+                                    if item_type in (b"\xa9nam", b"titl") and not out["title"]:
+                                        out["title"] = txt
+                                    elif item_type in (b"ldes", b"desc", b"\xa9des", b"sdes") and not out["description"]:
+                                        out["description"] = txt
+                                    elif item_type == b"\xa9cmt" and not out["comment"]:
+                                        out["comment"] = txt
+                                    elif item_type in (b"keyw", b"\xa9gen") and not out["tags"]:
+                                        out["tags"] = txt
+    except Exception:
+        pass
+    return out
+
+
 def extract_video_metadata(filepath: str) -> dict:
     """
-    Read embedded Title, Description/Comments, and Tags from a video file (MP4/MOV/M4V).
+    Read embedded Title, Description/Comments, and Tags from a video file (MP4/MOV/M4V)
+    or optional sidecar `<video>.json`. Filters out junk muxer/encoder strings.
     Returns dict with keys: title, description, tags (list[str]).
     """
     meta = {"title": "", "description": "", "tags": []}
     if not filepath or not os.path.exists(filepath):
         return meta
+
+    # 0. Optional sidecar JSON (<video_stem>.json or <filepath>.json)
+    try:
+        import json
+        stem = os.path.splitext(filepath)[0]
+        for cand_json in (stem + ".json", filepath + ".json"):
+            if os.path.exists(cand_json):
+                with open(cand_json, "r", encoding="utf-8") as jf:
+                    jdata = json.load(jf)
+                if isinstance(jdata, dict):
+                    meta["title"] = _clean_meta_value(str(jdata.get("title", "")))
+                    meta["description"] = _clean_meta_value(str(jdata.get("description", "")))
+                    jtags = jdata.get("tags") or jdata.get("keywords") or []
+                    if isinstance(jtags, str):
+                        meta["tags"] = [t.strip().lstrip("#") for t in re.split(r"[,;\s]+", jtags) if t.strip()]
+                    elif isinstance(jtags, list):
+                        meta["tags"] = [str(t).strip().lstrip("#") for t in jtags if str(t).strip()]
+                break
+    except Exception:
+        pass
 
     # 1. Try mutagen MP4 / QuickTime atoms
     try:
@@ -177,27 +314,40 @@ def extract_video_metadata(filepath: str) -> dict:
         mp4 = MP4(filepath)
         tags_dict = mp4.tags or {}
 
-        def _first_str(keys):
+        def _first_clean(keys):
             for k in keys:
                 val = tags_dict.get(k)
                 if val:
                     item = val[0]
                     if isinstance(item, bytes):
                         item = item.decode("utf-8", errors="ignore")
-                    s = str(item).strip()
+                    s = _clean_meta_value(str(item))
                     if s:
                         return s
             return ""
 
-        meta["title"] = _first_str(["\xa9nam", "title"])
-        meta["description"] = _first_str(["ldes", "desc", "\xa9cmt", "comment"])
-        raw_tags = _first_str(["keyw", "\xa9gen", "----:com.apple.iTunes:keywords"])
-        if raw_tags:
-            meta["tags"] = [t.strip().lstrip("#") for t in re.split(r"[,;\s]+", raw_tags) if t.strip()]
+        if not meta["title"]:
+            meta["title"] = _first_clean(["\xa9nam", "title", "titl"])
+        if not meta["description"]:
+            meta["description"] = _first_clean(["ldes", "desc", "\xa9des", "\xa9cmt", "comment"])
+        if not meta["tags"]:
+            raw_tags = _first_clean(["keyw", "\xa9gen", "----:com.apple.iTunes:keywords", "----:com.apple.iTunes:tags"])
+            if raw_tags:
+                meta["tags"] = [t.strip().lstrip("#") for t in re.split(r"[,;\s]+", raw_tags) if t.strip()]
     except Exception:
         pass
 
-    # 2. Fallback/supplement: scan for XMP packet (dc:title, dc:description, dc:subject)
+    # 2. Pure-Python MP4 QuickTime atom fallback (guaranteed inside PyInstaller .exe)
+    if not meta["title"] or not meta["description"]:
+        pure = _parse_mp4_ilst_pure_python(filepath)
+        if not meta["title"]:
+            meta["title"] = _clean_meta_value(pure["title"])
+        if not meta["description"]:
+            meta["description"] = _clean_meta_value(pure["description"]) or _clean_meta_value(pure["comment"])
+        if not meta["tags"] and _clean_meta_value(pure["tags"]):
+            meta["tags"] = [t.strip().lstrip("#") for t in re.split(r"[,;\s]+", pure["tags"]) if t.strip()]
+
+    # 3. Fallback/supplement: scan for XMP packet (dc:title, dc:description, dc:subject)
     if not meta["title"] or not meta["description"] or not meta["tags"]:
         try:
             file_size = os.path.getsize(filepath)
@@ -214,19 +364,26 @@ def extract_video_metadata(filepath: str) -> dict:
                 xmp_str = blob[start : end + 12].decode("utf-8", errors="ignore")
                 if not meta["title"]:
                     m = re.search(r"<dc:title>.*?<rdf:li[^>]*>(.*?)</rdf:li>", xmp_str, re.DOTALL)
-                    if m and m.group(1).strip():
-                        meta["title"] = m.group(1).strip()
+                    if m and _clean_meta_value(m.group(1)):
+                        meta["title"] = _clean_meta_value(m.group(1))
                 if not meta["description"]:
                     m = re.search(r"<dc:description>.*?<rdf:li[^>]*>(.*?)</rdf:li>", xmp_str, re.DOTALL)
-                    if m and m.group(1).strip():
-                        meta["description"] = m.group(1).strip()
+                    if m and _clean_meta_value(m.group(1)):
+                        meta["description"] = _clean_meta_value(m.group(1))
                 if not meta["tags"]:
                     m = re.search(r"<dc:subject>(.*?)</dc:subject>", xmp_str, re.DOTALL)
                     if m:
                         items = re.findall(r"<rdf:li[^>]*>(.*?)</rdf:li>", m.group(1), re.DOTALL)
-                        meta["tags"] = [i.strip().lstrip("#") for i in items if i.strip()]
+                        meta["tags"] = [i.strip().lstrip("#") for i in items if _clean_meta_value(i)]
         except Exception:
             pass
+
+    # 4. Also harvest any #hashtags already inside embedded description into tags
+    if meta["description"]:
+        desc_hashtags = re.findall(r"#([^\s#,;]+)", meta["description"])
+        if desc_hashtags:
+            combined = list(dict.fromkeys(meta["tags"] + desc_hashtags))
+            meta["tags"] = combined
 
     return meta
 
@@ -237,8 +394,12 @@ def generate_caption(filename: str, hashtags: str, auto_hashtags: bool = False, 
     title = emb["title"] or clean_filename(filename)
 
     if emb["description"]:
+        # Avoid appending duplicate hashtags if description already contains hashtags
+        has_inline_hashtags = bool(re.search(r"#\S+", emb["description"]))
+        if has_inline_hashtags:
+            return emb["description"].strip()
         extra_tags = " ".join(f"#{t}" for t in emb["tags"][:10]) if emb["tags"] else (hashtags or "").strip()
-        return f"{emb['description']}\n\n{extra_tags}".strip()
+        return f"{emb['description']}\n\n{extra_tags}".strip() if extra_tags else emb["description"].strip()
 
     opener = random.choice(OPENERS)
 
@@ -285,17 +446,24 @@ def parse_youtube_metadata(
     if not auto_mode and (custom_title.strip() or custom_description.strip()):
         title = custom_title.strip().replace("{filename}", auto_title) if custom_title.strip() else auto_title
         base_desc = custom_description.strip().replace("{filename}", auto_title) if custom_description.strip() else (emb["description"] or title)
-        tags_str = (hashtags or "").strip()
+        has_inline = bool(re.search(r"#\S+", base_desc))
+        tags_str = "" if has_inline else (hashtags or "").strip()
         description = f"{base_desc}\n\n{tags_str}".strip() if tags_str else base_desc
     else:
         title = auto_title
         if emb["description"]:
-            tags_str = " ".join(f"#{t}" for t in emb["tags"][:15]) if emb["tags"] else (hashtags or "").strip()
-            description = f"{emb['description']}\n\n{tags_str}".strip() if tags_str else emb["description"]
+            has_inline = bool(re.search(r"#\S+", emb["description"]))
+            if has_inline:
+                description = emb["description"].strip()
+            else:
+                tags_str = " ".join(f"#{t}" for t in emb["tags"][:15]) if emb["tags"] else (hashtags or "").strip()
+                description = f"{emb['description']}\n\n{tags_str}".strip() if tags_str else emb["description"].strip()
         else:
-            description = caption or auto_title
+            clean_cap = _clean_meta_value(caption)
+            description = clean_cap or auto_title
 
-    tags = list(dict.fromkeys(emb["tags"] + re.findall(r"#(\w+)", description)))
+    inline_tags = [t.strip() for t in re.findall(r"#([^\s#,;]+)", description) if t.strip()]
+    tags = list(dict.fromkeys(emb["tags"] + inline_tags))
     if not tags:
-        tags = ["youtube", "video", "trending"]
+        tags = ["youtube", "shorts", "trending"]
     return title[:100], description[:5000], tags[:20]

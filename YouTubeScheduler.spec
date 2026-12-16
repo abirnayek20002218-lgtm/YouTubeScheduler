@@ -3,13 +3,14 @@ from PyInstaller.utils.hooks import collect_all
 
 g_datas, g_bins, g_hidden = collect_all('greenlet')
 p_datas, p_bins, p_hidden = collect_all('playwright')
+m_datas, m_bins, m_hidden = collect_all('mutagen')
 
 a = Analysis(
     ['desktop_app.py'],
     pathex=['.'],
-    binaries=g_bins + p_bins,
-    datas=[('static', 'static')] + g_datas + p_datas,
-    hiddenimports=['main', 'database', 'config', 'scheduler', 'uploader', 'caption_gen', 'app_updater', 'greenlet', 'greenlet._greenlet'] + g_hidden + p_hidden,
+    binaries=g_bins + p_bins + m_bins,
+    datas=[('static', 'static')] + g_datas + p_datas + m_datas,
+    hiddenimports=['main', 'database', 'config', 'scheduler', 'uploader', 'caption_gen', 'app_updater', 'greenlet', 'greenlet._greenlet', 'mutagen', 'mutagen.mp4'] + g_hidden + p_hidden + m_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

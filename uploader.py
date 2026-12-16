@@ -33,36 +33,61 @@ def is_internet_available(timeout: float = 3.0) -> bool:
 
 
 def _ensure_playwright_nodejs():
-    """Ensure PLAYWRIGHT_NODEJS_PATH points to a persistent node.exe (thread-safe, atomic copy)."""
+    """Ensure PLAYWRIGHT_NODEJS_PATH and driver package persist outside %TEMP%\\_MEI* (prevents 3-day temp cleanup crash)."""
     import sys
     import playwright
+    from playwright._impl import _driver as pw_driver
 
     with _nodejs_lock:
-        existing_env = os.environ.get("PLAYWRIGHT_NODEJS_PATH", "")
-        if existing_env and os.path.exists(existing_env):
-            return
+        base_dir = db.get_base_dir()
+        persistent_node = os.path.join(base_dir, "playwright_node.exe")
+        persistent_pkg = os.path.join(base_dir, "playwright_driver_pkg")
+        persistent_cli = os.path.join(persistent_pkg, "cli.js")
 
-        persistent_node = os.path.join(db.get_base_dir(), "playwright_node.exe")
+        # 1. Persist node.exe
+        if not os.path.exists(persistent_node):
+            candidates = [
+                os.path.join(os.path.dirname(playwright.__file__), "driver", "node.exe"),
+                os.path.join(getattr(sys, "_MEIPASS", ""), "playwright", "driver", "node.exe"),
+                r"C:\Program Files\nodejs\node.exe",
+                shutil.which("node") or "",
+            ]
+            for cand in candidates:
+                if cand and os.path.exists(cand):
+                    tmp_node = persistent_node + ".tmp"
+                    try:
+                        shutil.copy2(cand, tmp_node)
+                        os.replace(tmp_node, persistent_node)
+                    except Exception:
+                        persistent_node = cand
+                    break
+
         if os.path.exists(persistent_node):
             os.environ["PLAYWRIGHT_NODEJS_PATH"] = persistent_node
-            return
 
-        candidates = [
-            os.path.join(os.path.dirname(playwright.__file__), "driver", "node.exe"),
-            os.path.join(getattr(sys, "_MEIPASS", ""), "playwright", "driver", "node.exe"),
-            r"C:\Program Files\nodejs\node.exe",
-            shutil.which("node") or "",
-        ]
-        for cand in candidates:
-            if cand and os.path.exists(cand):
-                tmp_node = persistent_node + ".tmp"
-                try:
-                    shutil.copy2(cand, tmp_node)
-                    os.replace(tmp_node, persistent_node)
-                    os.environ["PLAYWRIGHT_NODEJS_PATH"] = persistent_node
-                except Exception:
-                    os.environ["PLAYWRIGHT_NODEJS_PATH"] = cand
-                return
+        # 2. Persist driver/package directory (cli.js & dependencies) so %TEMP% cleanup never breaks driver
+        if not os.path.exists(persistent_cli):
+            pkg_candidates = [
+                os.path.join(os.path.dirname(playwright.__file__), "driver", "package"),
+                os.path.join(getattr(sys, "_MEIPASS", ""), "playwright", "driver", "package"),
+            ]
+            for src_pkg in pkg_candidates:
+                if src_pkg and os.path.isdir(src_pkg) and os.path.exists(os.path.join(src_pkg, "cli.js")):
+                    tmp_pkg = persistent_pkg + "_tmp"
+                    try:
+                        if os.path.exists(tmp_pkg):
+                            shutil.rmtree(tmp_pkg, ignore_errors=True)
+                        shutil.copytree(src_pkg, tmp_pkg)
+                        if os.path.exists(persistent_pkg):
+                            shutil.rmtree(persistent_pkg, ignore_errors=True)
+                        os.replace(tmp_pkg, persistent_pkg)
+                    except Exception:
+                        pass
+                    break
+
+        # 3. Patch compute_driver_executable so Playwright always uses persistent node + cli.js
+        if os.path.exists(persistent_node) and os.path.exists(persistent_cli):
+            pw_driver.compute_driver_executable = lambda: (persistent_node, persistent_cli)
 
 
 def _launch_persistent_context(pw, profile_dir: str, headless: bool, proxy: str | None = None):
@@ -485,19 +510,29 @@ def _upload_video_studio_sync(
             title_box.wait_for(state="visible", timeout=60000)
             time.sleep(1)
 
-            # Fill Title
-            title_box.click()
-            page.keyboard.press("Control+A")
-            page.keyboard.press("Backspace")
-            title_box.fill(title[:100])
+            # Fill Title (and re-verify in case YouTube Studio auto-fills filename asynchronously)
+            clean_title = title[:100].strip()
+            for _ in range(2):
+                title_box.click()
+                page.keyboard.press("Control+A")
+                page.keyboard.press("Backspace")
+                title_box.fill(clean_title)
+                time.sleep(0.8)
+                try:
+                    if title_box.inner_text(timeout=2000).strip() == clean_title:
+                        break
+                except Exception:
+                    break
 
             # Fill Description
             try:
                 desc_box = page.locator("#description-textarea #textbox").first
+                desc_box.wait_for(state="visible", timeout=10000)
                 desc_box.click()
                 page.keyboard.press("Control+A")
                 page.keyboard.press("Backspace")
                 desc_box.fill(description[:5000])
+                time.sleep(0.5)
             except Exception:
                 pass
 
@@ -508,6 +543,31 @@ def _upload_video_studio_sync(
             not_kids.scroll_into_view_if_needed()
             not_kids.click()
             time.sleep(0.5)
+
+            # Expand "Show more" and fill YouTube SEO Tags if tags provided
+            if tags:
+                try:
+                    toggle_more = page.locator("#toggle-button").first
+                    if toggle_more.count() > 0 and toggle_more.is_visible():
+                        toggle_more.scroll_into_view_if_needed()
+                        toggle_more.click()
+                        time.sleep(0.8)
+                    tags_input = page.locator("#tags-container input#text-input, input[aria-label='Tags']").first
+                    if tags_input.count() > 0:
+                        tags_input.scroll_into_view_if_needed()
+                        tags_csv = ""
+                        for tg in tags:
+                            cand = f"{tags_csv},{tg}" if tags_csv else tg
+                            if len(cand) > 460:
+                                break
+                            tags_csv = cand
+                        if tags_csv:
+                            tags_input.click()
+                            tags_input.fill(tags_csv + ",")
+                            page.keyboard.press("Enter")
+                            time.sleep(0.4)
+                except Exception:
+                    pass
 
             # Click Next 3 times (Details -> Video elements -> Checks -> Visibility)
             for _ in range(3):
@@ -669,6 +729,7 @@ async def upload_media(media_item: dict) -> tuple[bool, str]:
             auto_mode=bool(account.get("auto_hashtags", 0)),
             filepath=filepath,
         )
+        await db.add_log(f"[{account.get('page_name', page_id)}] Auto/SEO Title: {title[:80]}")
         privacy_status = account.get("privacy_status") or "unlisted"
 
         yt_video_id = await asyncio.to_thread(
